@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>ANALOG HORROR — CHAPTER II [UNREAL / CYCLES RENDER]</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #010203; font-family: 'Courier New', monospace; color: #fff; user-select: none; }
+  #vhs { position: fixed; inset: 0; pointer-events: none; z-index: 10;
+    background: radial-gradient(circle, transparent 50%, rgba(0,0,0,0.92) 100%),
+                repeating-linear-gradient(0deg, rgba(0,0,0,0.22) 0px, rgba(0,0,0,0.22) 1px, transparent 1px, transparent 3px);
+  }
+  #hud { position: fixed; top: 18px; left: 22px; z-index: 12; font-size: 15px; color: #d0d7de; letter-spacing: 1.5px; text-shadow: 0 0 10px #000; }
+  #rec { color: #ff2a2a; font-weight: bold; animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: 0.2; } }
+  #sub { position: fixed; bottom: 42px; left: 50%; transform: translateX(-50%); background: rgba(4, 6, 9, 0.88); border: 1px solid #444; padding: 14px 30px; font-size: 20px; text-align: center; border-radius: 4px; z-index: 15; max-width: 82%; display: none; box-shadow: 0 10px 35px rgba(0,0,0,0.95); }
+  #cut { position: fixed; inset: 0; background: #020202; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; z-index: 30; padding: 20px; }
+  button { margin-top: 24px; padding: 15px 38px; font-size: 19px; font-family: inherit; font-weight: bold; background: #800000; color: #fff; border: 2px solid #ff3333; cursor: pointer; letter-spacing: 1px; box-shadow: 0 0 25px rgba(255,0,0,0.45); transition: 0.2s; }
+  button:hover { background: #b30000; transform: scale(1.04); }
+</style>
+</head>
+<body>
+<div id="vhs"></div>
+<div id="hud"><span id="rec">● REC</span> [VHS-02 | UNREAL BLOOM + ACES FILMIC]</div>
+<div id="sub"></div>
+<div id="cut">
+  <div style="color:#ff2a2a;font-size:30px;font-weight:bold;letter-spacing:4px">АНАЛОГОВЫЙ ХОРРОР — ГЛАВА 2</div>
+  <div style="color:#8b949e;font-size:16px;margin-top:12px">Профессиональный PBR-рендер (Cycles / Unreal Engine Style)</div>
+  <button id="startBtn">▶ ЗАПУСТИТЬ ЗАПИСЬ</button>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com",
+    "three/addons/": "https://unpkg.com"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x030508);
+scene.fog = new THREE.FogExp2(0x030508, 0.026);
+
+const camera = new THREE.PerspectiveCamera(54, innerWidth / innerHeight, 0.1, 180);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+document.body.appendChild(renderer.domElement);
+
+// Пост-обработка как в Unreal Engine 5 (свечение фар, ламп и вспышек выстрелов)
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.75, 0.5, 0.82);
+composer.addPass(bloomPass);
+
+// Генератор процедурных карт нормалей и шероховатости (как ноды Noise + Bump в Blender)
+function makePBRTextures(baseColor, detailColor, repeat) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+  const g = c.getContext('2d');
+  g.fillStyle = baseColor; g.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 12000; i++) {
+    g.fillStyle = Math.random() > 0.5 ? detailColor : 'rgba(255,255,255,0.05)';
+    g.fillRect(Math.random() * 512, Math.random() * 512, 3, 3);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat, repeat);
+  return tex;
+}
+
+const groundMap = makePBRTextures('#101912', '#060a07', 24);
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(320, 320),
+  new THREE.MeshPhysicalMaterial({
+    map: groundMap,
+    bumpMap: groundMap,
+    bumpScale: 0.22,
+    roughness: 0.48,
+    metalness: 0.08,
+    clearcoat: 0.35, // эффект влажной после дождя земли
+    clearcoatRoughness: 0.4
+  })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// Кинематографичный лунный свет и контровое освещение
+scene.add(new THREE.HemisphereLight(0x22364d, 0x080e09, 0.65));
+const moon = new THREE.DirectionalLight(0x88b4e6, 2.1);
+moon.position.set(32, 60, 28);
+moon.castShadow = true;
+moon.shadow.mapSize.set(2048, 2048);
+moon.shadow.camera.near = 5;
+moon.shadow.camera.far = 160;
+const d = 60;
+moon.shadow.camera.left = -d; moon.shadow.camera.right = d;
+moon.shadow.camera.top = d; moon.shadow.camera.bottom = -d;
+moon.shadow.bias = -0.0004;
+scene.add(moon);
+// Густой лес с мягкими тенями
+const barkTex = makePBRTextures('#24160b', '#120a04', 4);
+const barkMat = new THREE.MeshStandardMaterial({ map: barkTex, bumpMap: barkTex, bumpScale: 0.25, roughness: 0.92 });
+const pineMat = new THREE.MeshStandardMaterial({ color: 0x092110, roughness: 0.85 });
+
+for (let i = 0; i < 240; i++) {
+  const x = (Math.random() - 0.5) * 150;
+  const z = 58 - Math.random() * 130;
+  if (Math.abs(x) < 6.5 || Math.hypot(x, z + 15) < 12 || Math.hypot(x + 28, z + 15) < 13) continue;
+  const t = new THREE.Group();
+  const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.48, 6.5, 10), barkMat);
+  tr.position.y = 3.25; tr.castShadow = true; tr.receiveShadow = true;
+  const cr = new THREE.Mesh(new THREE.ConeGeometry(2.3, 7.6, 9), pineMat);
+  cr.position.y = 7.6; cr.castShadow = true;
+  t.add(tr, cr); t.position.set(x, 0, z); scene.add(t);
+}
+
+// ГАРАЖ (z = -15) с металлическими воротами, лампой и объёмным лучом света
+const garage = new THREE.Group();
+const concreteTex = makePBRTextures('#3a3f45', '#22262a', 6);
+const concreteMat = new THREE.MeshStandardMaterial({ map: concreteTex, bumpMap: concreteTex, bumpScale: 0.14, roughness: 0.85 });
+const metalMat = new THREE.MeshPhysicalMaterial({ color: 0x5c6670, metalness: 0.85, roughness: 0.28, clearcoat: 0.3 });
+
+const backW = new THREE.Mesh(new THREE.BoxGeometry(9, 4.5, 0.4), concreteMat); backW.position.set(0, 2.25, -4); backW.castShadow = true; backW.receiveShadow = true;
+const leftW = new THREE.Mesh(new THREE.BoxGeometry(0.4, 4.5, 8), concreteMat); leftW.position.set(-4.5, 2.25, 0); leftW.castShadow = true; leftW.receiveShadow = true;
+const rightW = new THREE.Mesh(new THREE.BoxGeometry(0.4, 4.5, 8), concreteMat); rightW.position.set(4.5, 2.25, 0); rightW.castShadow = true; rightW.receiveShadow = true;
+const roof = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.4, 8.6), concreteMat); roof.position.set(0, 4.5, 0); roof.castShadow = true;
+
+const gate = new THREE.Mesh(new THREE.BoxGeometry(8.6, 4.2, 0.25), metalMat);
+gate.position.set(0, 2.1, 3.9); gate.castShadow = true; gate.receiveShadow = true;
+
+// Светящийся плафон под потолком + объёмный конус света (Volumetric Light)
+const bulbMesh = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 12), new THREE.MeshBasicMaterial({ color: 0xffdf80 }));
+bulbMesh.position.set(0, 4.15, 0);
+const gLight = new THREE.PointLight(0xffb703, 24, 24, 1.4);
+gLight.position.set(0, 3.9, 0); gLight.castShadow = true;
+
+const volCone = new THREE.Mesh(
+  new THREE.ConeGeometry(4.2, 4.1, 24, 1, true),
+  new THREE.MeshBasicMaterial({ color: 0xffca3a, transparent: true, opacity: 0.055, side: THREE.DoubleSide, depthWrite: false })
+);
+volCone.position.set(0, 2.1, 0);
+
+const ammoCrate = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.75, 0.85), new THREE.MeshStandardMaterial({ color: 0x2d5a36, roughness: 0.65 }));
+ammoCrate.position.set(-2.5, 0.38, -2.5); ammoCrate.castShadow = true; ammoCrate.receiveShadow = true;
+
+garage.add(backW, leftW, rightW, roof, gate, bulbMesh, gLight, volCone, ammoCrate);
+garage.position.set(0, 0, -15);
+scene.add(garage);
+
+// СОСЕДНИЙ ДОМ (x = -28, z = -15) со светящимися окнами
+const house = new THREE.Group();
+const hWall = new THREE.Mesh(new THREE.BoxGeometry(10, 5, 9), new THREE.MeshStandardMaterial({ map: barkTex, color: 0x5c3d28, roughness: 0.85 }));
+hWall.position.set(0, 2.5, 0); hWall.castShadow = true; hWall.receiveShadow = true;
+const hRoof = new THREE.Mesh(new THREE.ConeGeometry(7.8, 3.2, 4), new THREE.MeshStandardMaterial({ color: 0x26150e, roughness: 0.9 }));
+hRoof.position.set(0, 6.6, 0); hRoof.rotation.y = Math.PI / 4; hRoof.castShadow = true;
+const hDoor = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.6, 0.2), new THREE.MeshStandardMaterial({ color: 0x1a0e09 }));
+hDoor.position.set(0, 1.3, 4.55);
+
+const winGlowMat = new THREE.MeshBasicMaterial({ color: 0xffbe55 });
+const win1 = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.5), winGlowMat); win1.position.set(-2.6, 2.6, 4.52);
+const win2 = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.5), winGlowMat); win2.position.set(2.6, 2.6, 4.52);
+const hLight = new THREE.PointLight(0xff9e3b, 26, 28, 1.3); hLight.position.set(0, 3.2, 6.2); hLight.castShadow = true;
+
+house.add(hWall, hRoof, hDoor, win1, win2, hLight);
+house.position.set(-28, 0, -15);
+scene.add(house);
+
+function makeHuman(jacketHex, x, z) {
+  const g = new THREE.Group();
+  const skin = new THREE.MeshPhysicalMaterial({ color: 0xdba368, roughness: 0.5, sheen: 0.3 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.25, 0.35), new THREE.MeshStandardMaterial({ color: jacketHex, roughness: 0.72 }));
+  body.position.y = 1.05; body.castShadow = true;
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), skin);
+  head.position.y = 1.92; head.castShadow = true;
+  const armR = new THREE.Group();
+  const armMesh = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.7, 0.16), skin);
+  armMesh.position.y = -0.35; armMesh.castShadow = true;
+  armR.add(armMesh); armR.position.set(0.42, 1.6, 0);
+  const gun = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 1.35), new THREE.MeshPhysicalMaterial({ color: 0x151515, metalness: 0.9, roughness: 0.2 }));
+  gun.position.set(0, -0.65, 0.48); gun.visible = false; gun.castShadow = true;
+  const muzzle = new THREE.PointLight(0xffaa00, 0, 32); muzzle.position.set(0, -0.65, 1.25);
+  armR.add(gun, muzzle);
+  g.add(body, head, armR);
+  g.position.set(x, 0, z);
+  scene.add(g);
+  return { mesh: g, armR, gun, muzzle };
+}
+const runner = makeHuman(0x1d3557, 0, 48);
+const owner = makeHuman(0x8c3b2b, -28, -9.5);
+owner.mesh.visible = false;
+
+// 3D Cartoon Cat с глянцевым покрытием (Clearcoat PBR)
+const cat = new THREE.Group();
+const furMat = new THREE.MeshPhysicalMaterial({ color: 0x040404, roughness: 0.18, metalness: 0.15, clearcoat: 0.85, clearcoatRoughness: 0.15 });
+const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf5f5f5, roughness: 0.3 });
+
+const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.28, 1.4, 18), furMat); torso.position.y = 1.85; torso.castShadow = true;
+const head = new THREE.Mesh(new THREE.SphereGeometry(0.46, 24, 24), furMat); head.position.set(0, 2.75, 0.15); head.castShadow = true;
+const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 14), whiteMat); eyeL.position.set(-0.17, 2.85, 0.55);
+const eyeR = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 14), whiteMat); eyeR.position.set(0.17, 2.85, 0.55);
+const teeth = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.08), whiteMat); teeth.position.set(0, 2.52, 0.56);
+const armL = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.1, 1.7, 14), furMat); armL.position.set(-0.48, 1.6, 0.1); armL.castShadow = true;
+const armR = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.1, 1.7, 14), furMat); armR.position.set(0.48, 1.6, 0.1); armR.castShadow = true;
+const legL = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.1, 1.35, 14), furMat); legL.position.set(-0.22, 0.68, 0); legL.castShadow = true;
+const legR = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.1, 1.35, 14), furMat); legR.position.set(0.22, 0.68, 0); legR.castShadow = true;
+
+cat.add(torso, head, eyeL, eyeR, teeth, armL, armR, legL, legR);
+cat.position.set(0, 0, 58);
+scene.add(cat);
+let actx = null;
+const melodyNotes = [659.25, 622.25, 659.25, 493.88, 587.33, 523.25, 440.00, 0, 261.63, 329.63, 440.00, 493.88, 329.63, 415.30, 493.88, 523.25];
+let noteIdx = 0;
+
+function playTone(freq, dur, type, vol) {
+  if (!actx || freq <= 0) return;
+  const o = actx.createOscillator(), gn = actx.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, actx.currentTime);
+  gn.gain.setValueAtTime(vol, actx.currentTime);
+  gn.gain.exponentialRampToValueAtTime(0.003, actx.currentTime + dur);
+  o.connect(gn); gn.connect(actx.destination);
+  o.start(); o.stop(actx.currentTime + dur);
+}
+
+function playBang(isShotgun) {
+  if (!actx) return;
+  const o = actx.createOscillator(), gn = actx.createGain();
+  o.type = isShotgun ? 'sawtooth' : 'triangle';
+  o.frequency.setValueAtTime(isShotgun ? 160 : 88, actx.currentTime);
+  o.frequency.exponentialRampToValueAtTime(16, actx.currentTime + (isShotgun ? 0.55 : 0.24));
+  gn.gain.setValueAtTime(isShotgun ? 0.65 : 0.5, actx.currentTime);
+  gn.gain.exponentialRampToValueAtTime(0.01, actx.currentTime + (isShotgun ? 0.55 : 0.24));
+  o.connect(gn); gn.connect(actx.destination);
+  o.start(); o.stop(actx.currentTime + (isShotgun ? 0.55 : 0.24));
+}
+
+const subEl = document.getElementById('sub');
+const cutEl = document.getElementById('cut');
+function setSub(txt, col) {
+  if (!txt) { subEl.style.display = 'none'; return; }
+  subEl.style.display = 'block'; subEl.style.color = col || '#fff'; subEl.innerText = txt;
+}
+
+const camTargetPos = new THREE.Vector3(0, 2.5, 55);
+const camLookAt = new THREE.Vector3(0, 1.5, 45);
+let running = false, startTime = 0, shake = 0;
+let bang1 = false, bang2 = false, shot1 = false, shot2 = false, shot3 = false, endingShown = false;
+
+document.getElementById('startBtn').onclick = () => {
+  actx = new (window.AudioContext || window.webkitAudioContext)();
+  cutEl.style.display = 'none';
+  running = true;
+  startTime = performance.now();
+  setInterval(() => {
+    if (!running || endingShown) return;
+    playTone(melodyNotes[noteIdx % melodyNotes.length], 0.45, 'sine', 0.14);
+    noteIdx++;
+  }, 340);
+};
+
+window.addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  composer.setSize(innerWidth, innerHeight);
+});
+
+function animate(now) {
+  requestAnimationFrame(animate);
+  if (!running) { composer.render(); return; }
+
+  const sec = (now - startTime) / 1000;
+  const t = now * 0.012;
+
+  if (sec < 6) {
+    setSub('Ночной лес. Погоня...', '#adb5bd');
+    runner.mesh.position.z = 48 - sec * 10.5;
+    runner.mesh.rotation.y = Math.PI;
+    cat.position.z = 58 - sec * 10.6;
+    cat.rotation.y = Math.PI;
+    camTargetPos.set(3.2, 2.2, runner.mesh.position.z + 5.2);
+    camLookAt.set(0, 1.5, runner.mesh.position.z - 2);
+  } else if (sec < 11) {
+    gate.position.y = 2.1;
+    runner.mesh.position.set(-1.5, 0, -17);
+    runner.mesh.rotation.y = -0.5;
+    runner.gun.visible = true;
+    runner.armR.rotation.x = -Math.PI / 2;
+    setSub('В гараже нашёлся ящик с патронами и боевой дробовик!', '#ffd700');
+    camTargetPos.set(2.5, 2.0, -18.2);
+    camLookAt.set(-1.2, 1.3, -16.5);
+    cat.position.set(0, 0, -9.5);
+  } else if (sec < 15) {
+    runner.mesh.position.set(0, 0, -17.5);
+    runner.mesh.rotation.y = 0;
+    setSub('КТО-ТО ДОЛБИТ В ВОРОТА ГАРАЖА!', '#ff4d4d');
+    camTargetPos.set(-2.5, 2.0, -18.5);
+    camLookAt.set(0, 2.0, -11);
+    if (sec > 11.5 && !bang1) { bang1 = true; playBang(false); shake = 12; gate.rotation.x = -0.15; }
+    if (sec > 13.0 && !bang2) { bang2 = true; playBang(false); shake = 16; gate.rotation.x = -0.35; }
+    if (sec > 14.2) { gate.visible = false; cat.position.z = -11 - (sec - 14.2) * 3; }
+  } else if (sec < 20) {
+    setSub('МОЩНЫЕ ВЫСТРЕЛЫ ИЗ ДРОБОВИКА!', '#ffaa00');
+    camTargetPos.set(-2.4, 1.9, -18.2);
+    camLookAt.set(0, 1.8, -13);
+    if (sec > 15.3 && !shot1) { shot1 = true; playBang(true); runner.muzzle.intensity = 70; shake = 18; cat.position.z += 1.2; }
+    if (sec > 16.5 && !shot2) { shot2 = true; playBang(true); runner.muzzle.intensity = 70; shake = 18; cat.position.z += 1.2; }
+    if (sec > 17.7 && !shot3) { shot3 = true; playBang(true); runner.muzzle.intensity = 70; shake = 22; cat.rotation.x = -Math.PI / 2; cat.position.y = 0.3; }
+    if (sec % 0.4 > 0.15) runner.muzzle.intensity = 0;
+  } else if (sec < 25) {
+    const p = (sec - 20) / 5;
+    runner.mesh.position.set(-4 - p * 23, 0, -15 + p * 5);
+    runner.mesh.rotation.y = -Math.PI / 2;
+    setSub('Он выбегает из гаража и бежит к освещённому дому...', '#fff');
+    camTargetPos.set(runner.mesh.position.x + 4, 2.3, runner.mesh.position.z + 6);
+    camLookAt.set(runner.mesh.position.x - 2, 1.5, runner.mesh.position.z);
+  } else if (sec < 32) {
+    owner.mesh.visible = true;
+    runner.mesh.position.set(-27.2, 0, -11.5);
+    runner.mesh.rotation.y = 0;
+    owner.mesh.rotation.y = Math.PI;
+    camTargetPos.set(-25.2, 1.8, -10.5);
+    camLookAt.set(-27.6, 1.6, -10.5);
+    if (sec < 28.5) {
+      setSub('Бегун: «Стой! Куда ты собираешься выходить?!»', '#90e0ef');
+    } else {
+      setSub('Мужик: «В моём гараже только что стреляли...»', '#ffd166');
+    }
+  } else if (!endingShown) {
+    endingShown = true;
+    setSub('');
+    playTone(110, 2.5, 'sawtooth', 0.3);
+    cutEl.style.display = 'flex';
+    cutEl.innerHTML = `
+      <div style="color:#ff2a2a;font-size:32px;font-weight:bold;letter-spacing:2px">СПУСТЯ 10 МИНУТ...</div>
+      <div style="color:#e5e5e5;font-size:20px;max-width:650px;margin-top:20px;line-height:1.6">
+        Когда хозяин дома вернулся с улицы, в доме никого не было.<br>
+        От человека, убегавшего от Cartoon Cat, остался только мясной пирог...
+      </div>
+      <div style="color:#777;font-size:15px;margin-top:30px">[ КОНЕЦ ЗАПИСИ — ГЛАВА 2 ЗАВЕРШЕНА ]</div>
+      <button id="replayBtn" style="margin-top:22px;padding:12px 28px;font-size:18px;font-family:inherit;background:#333;color:#fff;border:1px solid #777;cursor:pointer;">↻ ПЕРЕСМОТРЕТЬ КАССЕТУ</button>
+    `;
+    document.getElementById('replayBtn').onclick = () => location.reload();
+  }
+
+  camera.position.lerp(camTargetPos, 0.14);
+  camera.position.y += Math.sin(now * 0.002) * 0.015;
+  camera.lookAt(camLookAt);
+
+  if (shake > 0) {
+    camera.position.x += (Math.random() - 0.5) * shake * 0.035;
+    camera.position.y += (Math.random() - 0.5) * shake * 0.035;
+    shake--;
+  }
+  if (sec < 17.7) {
+    armL.rotation.x = Math.sin(t) * 0.5;
+    armR.rotation.x = -Math.sin(t) * 0.5;
+  }
+
+  composer.render();
+}
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
